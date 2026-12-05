@@ -46,7 +46,8 @@
     "mocktest.mjs",
     "scripts/write.mjs",
     "scripts/docker-install-test.sh",
-    "scripts/docker-smoke.mjs"
+    "scripts/docker-smoke.mjs",
+    "CONTRIBUTING.md"
   ],
   "dsh": {
     "bundle": {
