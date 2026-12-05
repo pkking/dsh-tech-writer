@@ -454,6 +454,12 @@ audit 的结构对齐与确定性断言通过后，用**没有作者上下文的
 
 需要 DeepSeek Harness，并且能访问 GitHub。
 
+**安装前提**：机器上要有 `pnpm` 和 `git`。插件的安装命令通过 `pnpm` 完成安装，从 GitHub 安装时需要 `git`。缺少 `pnpm` 时安装会失败，并提示 `pnpm was not found`。可以用下面的命令安装：
+
+```bash
+npm install -g pnpm git
+```
+
 **方式一：在 DSH 会话里安装（推荐）**
 
 对模型说：
@@ -468,13 +474,33 @@ plugin_manager
   target: github:pkking/dsh-tech-writer
 ```
 
-**方式二：从 Plugin Manager 界面安装**
+**方式二：用命令行安装**
+
+```bash
+dsh plugin --profile web add github:pkking/dsh-tech-writer
+```
+
+把 `web` 换成你实际使用的 profile 名。安装完成后如果 DSH 正在运行，需要刷新页面。
+
+**方式三：从 Plugin Manager 界面安装**
 
 打开 Plugin Manager，选择安装，填入 `github:pkking/dsh-tech-writer`。
 
-安装完成后刷新页面。之后每个会话里都有 `/write` 命令和 `writer_*` 工具。
+以上三种方式效果相同。安装完成后如果 DSH 正在运行，需要刷新页面。之后这个 profile 的每个会话里都有 `/write` 命令和 `writer_*` 工具。
 
-**验证是否装好**：在新会话里输入 `/write`，能看到项目列表或用法说明即表示可用。
+### 验证是否装好
+
+在新会话里输入 `/write`，能看到项目列表或用法说明即表示可用。
+
+### 在干净环境里验证安装
+
+仓库里的 `scripts/docker-install-test.sh` 会在一个全新的 Docker 容器里安装 DeepSeek Harness 和插件，然后检查插件已进入配置、`/write` 命令可以执行，并运行插件自带的测试：
+
+```bash
+sh scripts/docker-install-test.sh
+```
+
+这个脚本需要本机装有 Docker，并且能访问 GitHub 和 npm。它不需要模型的密钥，因此不会验证与模型对话相关的部分。
 
 ### 从源码安装
 

@@ -44,7 +44,9 @@
     "tests/fixtures/**",
     "selftest.mjs",
     "mocktest.mjs",
-    "scripts/write.mjs"
+    "scripts/write.mjs",
+    "scripts/docker-install-test.sh",
+    "scripts/docker-smoke.mjs"
   ],
   "dsh": {
     "bundle": {
