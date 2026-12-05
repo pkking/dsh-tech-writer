@@ -375,6 +375,25 @@ test("checkAlignment: 空 intent（无 sections）全部必需小节缺失", () 
 	assert.equal(report.problems.filter((problem) => problem.includes("缺少")).length, 5);
 });
 
+test("结构安全网：验证类小节的无编号条目报 warning（防静默逃逸）", () => {
+	const intent = parseIntent(`# I\n\n## Why\n- a\n\n## Audience\n- b\n\n## Claims\n- [C1] x\n\n## Structure\n- [S1] 背景：调度痛点\n\n## Acceptance\n- 读者能复述组件分工\n`);
+	const manuscript = "# T\n\n## 背景：调度痛点\n围绕调度痛点展开的正文，词数超过薄节门槛，内容足够丰富以避免干扰。\n";
+	const report = checkAlignment(intent, parseManuscript(manuscript), manuscript);
+	assert.ok(report.warnings.some((warning) => warning.includes("无编号条目") && warning.includes("读者能复述")), JSON.stringify(report.warnings));
+});
+
+test("结构安全网：同小节编号重复报 warning（后条覆盖前条）", () => {
+	const intent = parseIntent(`# I\n\n## Why\n- a\n\n## Audience\n- b\n\n## Claims\n- [C1] 第一条\n- [C1] 第二条\n\n## Structure\n- [S1] 背景：调度痛点\n\n## Acceptance\n- [A1] x\n`);
+	const manuscript = "# T\n\n## 背景：调度痛点\n围绕调度痛点展开的正文，词数超过薄节门槛，内容足够丰富以避免干扰。\n";
+	const report = checkAlignment(intent, parseManuscript(manuscript), manuscript);
+	assert.ok(report.warnings.some((warning) => warning.includes("C1") && warning.includes("重复") && warning.includes("覆盖")), JSON.stringify(report.warnings));
+});
+
+test("结构安全网：完整编号无噪音", () => {
+	const report = checkAlignment(fullIntent(), parseManuscript(ALIGNED_MANUSCRIPT), ALIGNED_MANUSCRIPT);
+	assert.ok(report.warnings.every((warning) => !warning.includes("无编号条目") && !warning.includes("重复")), JSON.stringify(report.warnings));
+});
+
 test("checkAlignment: acceptance 全部 manual 状态，decisions 原样透出", () => {
 	const report = checkAlignment(fullIntent(), parseManuscript(ALIGNED_MANUSCRIPT), ALIGNED_MANUSCRIPT);
 	assert.equal(report.acceptance.length, 1);
@@ -524,6 +543,14 @@ test("parseWriteCommand: 动词缺参数返回 usage", () => {
 test("parseWriteCommand: 未知动词返回 usage", () => {
 	assert.deepEqual(parseWriteCommand("frobnicate"), { kind: "usage", verb: "frobnicate" });
 	assert.deepEqual(parseWriteCommand("frobnicate x"), { kind: "usage", verb: "frobnicate" });
+});
+
+test("parseWriteCommand: help 解析（裸/带主题/大小写/尾随参数）", () => {
+	assert.deepEqual(parseWriteCommand("help"), { kind: "help", topic: "" });
+	assert.deepEqual(parseWriteCommand("help audit"), { kind: "help", topic: "audit" });
+	assert.deepEqual(parseWriteCommand("help AUDIT"), { kind: "help", topic: "audit" });
+	// 首词是主题，尾随参数忽略（与 status 忽略尾随参数一致）
+	assert.deepEqual(parseWriteCommand("help audit extra"), { kind: "help", topic: "audit" });
 });
 
 test("parseWriteCommand: 多余参数并入项目名（随后由 validProject 拒绝）", () => {

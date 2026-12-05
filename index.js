@@ -123,9 +123,13 @@ function parseAssertionTail(tail) {
 function parseBullets(body) {
 	const bullets = [];
 	for (const line of String(body ?? "").split(/\r?\n/)) {
-		const match = /^\s*[-*+]\s+(.+?)\s*$/.exec(line);
+		const match = /^(\s*)[-*+]\s+(.+?)\s*$/.exec(line);
 		if (match === null) continue;
-		let text = match[1];
+		// Leading indentation of this bullet: >0 means it is a nested
+		// sub-bullet (e.g. a `职责：…` note under an [S#] entry), not a
+		// top-level item of the section.
+		const indent = match[1].length;
+		let text = match[2];
 		let assertions = null;
 		let suspected = null;
 		const tail = ASSERTION_TAIL.exec(text);
@@ -141,7 +145,7 @@ function parseBullets(body) {
 			}
 		}
 		const idMatch = /^\[([A-Za-z])([0-9]{1,3})\]\s*(.*)$/.exec(text);
-		bullets.push(idMatch === null ? { id: null, text, assertions, suspected } : { id: `${idMatch[1].toUpperCase()}${idMatch[2]}`, text: idMatch[3], assertions, suspected });
+		bullets.push(idMatch === null ? { id: null, text, assertions, suspected, indent } : { id: `${idMatch[1].toUpperCase()}${idMatch[2]}`, text: idMatch[3], assertions, suspected, indent });
 	}
 	return bullets;
 }
@@ -532,6 +536,30 @@ export function checkAlignment(intent, manuscript, manuscriptText, extras = {}) 
 	for (const key of REQUIRED_SECTION_KEYS) {
 		if (findSection(intent, key) === null) problems.push(`intent 缺少 ${key.toUpperCase()} 小节（## ${key}）`);
 	}
+	// 结构安全网：人手编辑后编号丢失会让条目静默逃出验证——显式报告。
+	const NUMBERED_SECTIONS = ["claims", "structure", "decisions", "acceptance", "figures"];
+	const seenIds = new Map();
+	for (const key of NUMBERED_SECTIONS) {
+		const section = findSection(intent, key);
+		if (section === null) continue;
+		for (const bullet of section.bullets) {
+			// 只检查顶层条目：缩进的子条目（如 [S#] 下的「职责：…」说明）是合法写法。
+			if ((bullet.indent ?? 0) > 0) continue;
+			if (bullet.text.trim() === "" && bullet.assertions === null) continue;
+			if (bullet.id === null) {
+				warnings.push(`${key.toUpperCase()} 小节存在无编号条目（未参与验证）：${bullet.text.slice(0, 30)}${bullet.text.length > 30 ? "…" : ""}`);
+				continue;
+			}
+			const previous = seenIds.get(bullet.id);
+			if (previous !== undefined && previous !== key) {
+				warnings.push(`编号 ${bullet.id} 跨小节重复（${previous} 与 ${key}），请核对`);
+			} else if (previous === key) {
+				warnings.push(`编号 ${bullet.id} 在 ${key.toUpperCase()} 小节重复，后一条会覆盖前一条`);
+			} else {
+				seenIds.set(bullet.id, key);
+			}
+		}
+	}
 	const corpus = String(manuscriptText ?? "");
 	for (const claim of bulletsOf(intent, "claims")) {
 		const ratio = coverage(claim.text, corpus).ratio;
@@ -672,6 +700,87 @@ export function checkAlignment(intent, manuscript, manuscriptText, extras = {}) 
 }
 
 /** Human-readable report from a checkAlignment result (zh labels). */
+/** Human-readable phrasing of one assertion key/value pair. */
+function describeAssertion(key, value) {
+	const rendered = typeof value === "string" ? `「${value}」` : String(value);
+	switch (key) {
+		case "contains": return `机器验：全文须包含 ${rendered}`;
+		case "not-contains": return `机器验：全文不得出现 ${rendered}`;
+		case "regex": return `机器验：须匹配正则 /${value}/`;
+		case "min-words": return `机器验：至少 ${value} 词`;
+		case "max-words": return `机器验：至多 ${value} 词`;
+		case "headings-include": return `机器验：须有标题包含 ${rendered}`;
+		case "code-lang": return `机器验：须含 ${rendered} 代码块`;
+		case "facts-from": return `机器验：量化数据须溯源 ${rendered}`;
+		default: return `机器验：${key} = ${rendered}`;
+	}
+}
+
+/**
+ * The deterministic human reading view of one project: intent.md's storage
+ * format (ids, assertion braces, protocol markers) translated into plain
+ * Chinese. intent.md itself is the machine-facing storage format; this is
+ * the view people should actually read.
+ */
+export function renderOverview(project, intent, report) {
+	const lines = [];
+	lines.push(`《${intent?.title ?? project}》— 意图一页纸`);
+	const why = findSection(intent, "why");
+	if (why !== null && why.bullets.length > 0) {
+		lines.push("", "为什么写：");
+		for (const bullet of why.bullets) lines.push(`  · ${bullet.text}`);
+	}
+	const audience = findSection(intent, "audience");
+	if (audience !== null && audience.bullets.length > 0) {
+		lines.push("", "写给谁：");
+		for (const bullet of audience.bullets) lines.push(`  · ${bullet.text}`);
+	}
+	const claims = bulletsOf(intent, "claims");
+	if (claims.length > 0) {
+		lines.push("", "要让读者接受的主张：");
+		claims.forEach((claim, index) => lines.push(`  ${index + 1}. ${claim.text}`));
+	}
+	const structure = bulletsOf(intent, "structure");
+	if (structure.length > 0) {
+		lines.push("", "章节安排：");
+		structure.forEach((entry, index) => {
+			// 章节条目自己也可以带断言（如标题必须包含某词），和验收条目一样翻译成人话。
+			const details = entry.assertions === null ? [] : Object.entries(entry.assertions).map(([key, value]) => describeAssertion(key, value));
+			lines.push(`  ${index + 1}. ${entry.text}${details.length > 0 ? `（${details.join("；")}）` : ""}`);
+		});
+	}
+	const decisions = bulletsOf(intent, "decisions");
+	if (decisions.length > 0) {
+		lines.push("", "关键取舍：");
+		decisions.forEach((decision, index) => lines.push(`  ${index + 1}. ${decision.text}`));
+	}
+	const acceptance = bulletsOf(intent, "acceptance");
+	if (acceptance.length > 0) {
+		lines.push("", "怎样算写对：");
+		for (const criterion of acceptance) {
+			const details = criterion.assertions === null ? [] : Object.entries(criterion.assertions).map(([key, value]) => describeAssertion(key, value));
+			lines.push(`  · ${criterion.text}${details.length > 0 ? `（${details.join("；")}）` : "（交给无上下文读者验证）"}`);
+		}
+	}
+	const figures = figuresOf(intent);
+	if (figures.length > 0) {
+		lines.push("", "配图：");
+		for (const figure of figures) lines.push(`  · ${figure.text}${figure.path === null ? "" : ` → ${figure.path}`}`);
+	}
+	const log = findSection(intent, "log");
+	if (log !== null && log.bullets.length > 0) {
+		lines.push("", "演进记录：");
+		// Log entries quote ids like "[F1]" as written in the storage format;
+		// the human reading view drops the brackets so no id syntax leaks.
+		for (const entry of log.bullets) lines.push(`  · ${entry.text.replace(/\[([CSADF]\d{1,3})\]/g, "$1")}`);
+	}
+	if (report !== null) {
+		lines.push("", `当前对齐：${report.ok ? "通过 ✓" : `发现 ${report.problems.length} 个问题`}${report.warnings.length > 0 ? `（另有 ${report.warnings.length} 个提醒）` : ""}`);
+	}
+	lines.push("", "（这是给人读的视图；intent.md 是机器解析的存储格式，编号与断言语法服务于 audit。）");
+	return lines.join("\n");
+}
+
 export function renderReport(report) {
 	const lines = [];
 	lines.push(report.ok ? "对齐检查：通过 ✓" : `对齐检查：发现 ${report.problems.length} 个问题`);
@@ -878,6 +987,7 @@ function intentScaffold(project) {
 > 条目行尾可加确定性断言（audit 纯代码验证，不经 LLM）：
 > { contains: "文本" } / { not-contains: "文本" } / { regex: "…" } /
 > { min-words: 100 } / { max-words: 500 } / { headings-include: "标题" } / { code-lang: bash }
+> 注意：一条条目只挂一个 { } 断言块；同一块内同名字段以最后一次出现为准（要多项检查请拆成多条目）。
 
 ## Why
 - （这份文档要解决什么问题？为什么值得写？）
@@ -943,9 +1053,11 @@ function planMessage(project, description) {
 		"- 每问必须暴露一个具体缺口：立场冲突、缺失的判据、没考虑过的读者反例（例：「读者现在用什么方案？你的主张会推翻它，他们凭什么信你？」）。禁止「你想要什么风格/长度」这类填表问题，禁止问能从描述直接推出的信息。",
 		"- 每问附一句为什么问这个（暴露的是什么风险）。",
 		"- 逐轮吸收回答，直到缺口闭合或轮次用尽。",
+		"- 环境适配：若 ask_user_question 在当前执行环境不可用（常见于子代理执行、人类交互由上层持有），不要空转重试——直接按分支 A 规则起草并标注〔假设〕，把未问出的问题清单附在交付汇报里供上层转问用户。",
 		"",
 		"起草规则（两分支相同）：",
 		"1. 覆写 intent.md 全部小节：Why / Audience / Claims / Structure / Decisions / Acceptance / Log。主张 [C1]…、章节职责 [S1]…、验收 [A1]… 编号；Structure 条目文字要能与未来正文标题对上关键词。",
+		"   规模判据：intent 的内容量 ∝ 正文承载不了的判断量——每条都问「这条不写，正文会怎么错」，答不上来就不写。Claims 以「读者只记住 3–5 句话是哪几句」为限（说服文 ≤6 条）；Decisions 只记有真实备选且选了边的取舍；初版从简（Why/Claims/Acceptance 为核心），宁可让后续 audit 报出缺口再加，不要一次堆满。",
 		"2. **立场红线**：[C#] 主张必须源自用户原话或访谈回答的语义；你可以挑战、追问、指出冲突，但不得替用户发明立场或取舍。这是整个验证体系的前提——意图必须是用户的，否则后续一切验证都在验证稻草人。",
 		"3. 验证器分级：能机器验证的标准写成行尾确定性断言，不要散文。可用：{ contains: \"文本\" }、{ not-contains: \"文本\" }、{ regex: \"…\" }、{ min-words: N }、{ max-words: N }、{ headings-include: \"标题\" }、{ code-lang: bash }。「读者能说出/理解」类语义标准保持纯文本，交给 /write readtest。",
 		"4. 写入后汇报：分诊结论 + 逐小节一句话 + 〔假设〕清单或访谈纪要 + 哪些 [A#] 机器验、哪些读者验，请用户确认或修改。此后用户的角色是审阅，不是从零写。",
@@ -1035,6 +1147,32 @@ function figtestMessage(project, quiz) {
 	].join("\n");
 }
 
+/**
+ * The instruction text queued by revise: the human edits intent by speaking
+ * natural language; the model performs the edit while preserving the storage
+ * format (ids, assertion braces, section syntax) and logging the change —
+ * people never face the structure they are bad at maintaining.
+ */
+function reviseMessage(project, instruction, intentText) {
+	return [
+		`请按用户的修改指令更新写作项目 ${project} 的意图模型 intent.md。`,
+		"",
+		`修改指令：${instruction === "" ? "（未提供——先向用户确认要改什么再动手）" : instruction}`,
+		"",
+		"编辑协议（保证结构不被改坏——人擅长说改什么，不擅长维护格式，格式是你的责任）：",
+		"1. 只改指令涉及的条目；其他条目原样保留（含编号、断言花括号、〔假设〕标记、小节标题）。",
+		"2. 保持存储格式语法：条目行 `- [C1] 文本 { 断言 }`——已有编号不重排不删除，新增条目接续现有编号，断言块完整成对。",
+		"3. 每处实质修改在 ## Log 追加一行：改了什么、为什么。",
+		"4. 不动 manuscript.md——意图变了之后，由用户决定何时 /write brief 重投影正文。",
+		"5. 改完调用 writer_check_alignment 工具（参数 project）复验：若报告结构问题（缺编号、断言坏、小节缺），先修复再汇报。",
+		"6. 指令含糊或有多种理解时，用一句话向用户确认再动手；不要替用户发明立场。",
+		"",
+		"当前 intent.md 全文：",
+		"",
+		bound(intentText),
+	].join("\n");
+}
+
 /** The instruction text queued by brief (intent → manuscript). */
 function briefMessage(documents) {
 	const lines = [
@@ -1048,6 +1186,14 @@ function briefMessage(documents) {
 		for (const convention of documents.conventionTexts) {
 			lines.push(`〔${convention.scope}〕`, bound(convention.text));
 		}
+	}
+	const figures = figuresOf(parseIntent(documents.intentText ?? ""));
+	if (figures.length > 0) {
+		lines.push(
+			"",
+			"图表（一图胜千言）：意图声明了以下 [F#]，audit 会检查「引用存在 + 文件存在 + 图意匹配」。为避免断链，请为每个 [F#] 生成一个忠实于其描述的初版图（SVG 即可，手写 SVG 源码也行——audit 校验的是 <svg> 根与魔数，不校验美观），落盘到项目 assets/ 目录，并在对应 [S#] 小节以 `![图意一句话](assets/文件名)` 引用；后续可用 /write figures 重绘、/write figtest 做视觉验证。",
+			...figures.map((figure) => `- ${figure.id} ${figure.text}${figure.path === null ? "" : `（目标路径：${figure.path}）`}`),
+		);
 	}
 	lines.push("", "intent.md 内容：", "", bound(documents.intentText));
 	if (documents.researchText !== null) {
@@ -1260,7 +1406,40 @@ function registerWriterTools(ctx, resolved) {
 
 //#region command
 
-const usageLine = (command) => `用法：/${command} [status|init <项目>|plan <项目> [一句话]|brief <项目>|audit <项目>|figures <项目>|figtest <项目>|sync <项目>|readtest <项目>|doctest <项目>]`;
+/**
+ * Subcommand registry: the single source of truth for the usage line and the
+ * `/write help` rendering. Adding a verb here keeps usage, help, and docs in
+ * lockstep.
+ */
+const SUBCOMMANDS = [
+	{ verb: "status", syntax: "status", summary: "列出写作项目及各项目对齐概况" },
+	{ verb: "help", syntax: "help [子命令]", summary: "查看全部子命令的含义，或单个子命令的详情" },
+	{ verb: "init", syntax: "init <项目>", summary: "脚手架生成 intent.md + manuscript.md（手工模式）" },
+	{ verb: "plan", syntax: "plan <项目> [一句话]", summary: "从一句话起草意图：低赌注直接起草（标〔假设〕），高赌注拷问式访谈（≤5 轮）" },
+	{ verb: "overview", syntax: "overview <项目>", summary: "intent.md 的人读视图：编号/断言确定性翻译成人话，无 LLM" },
+	{ verb: "revise", syntax: "revise <项目> <指令>", summary: "人话改意图：模型代改 intent.md（保持结构、记 Log、复验 audit）" },
+	{ verb: "brief", syntax: "brief <项目>", summary: "把意图模型（+CONVENTION+research）注入下一轮，驱动模型按意图写作" },
+	{ verb: "audit", syntax: "audit <项目>", summary: "反向提纲对齐检查：主张覆盖、结构双向映射、薄节、长句、术语违规、确定性断言" },
+	{ verb: "sync", syntax: "sync <项目>", summary: "把正文注入下一轮做反向提纲，回写 intent.md（记入 Log）" },
+	{ verb: "figures", syntax: "figures <项目>", summary: "图表补全：未满足的 [F#]、断链、空 alt 排队给模型生成" },
+	{ verb: "figtest", syntax: "figtest <项目>", summary: "视觉读者测试：无上下文 subagent 读图验证 [F#] 意图，禁脑补" },
+	{ verb: "readtest", syntax: "readtest <项目>", summary: "独立读者测试：无上下文 subagent 只读正文，逐条验证语义 [A#]" },
+	{ verb: "doctest", syntax: "doctest <项目>", summary: "正文代码块排队给模型在沙箱内执行，逐块归因 pass/fail" },
+];
+
+const usageLine = (command) => `用法：/${command} [${SUBCOMMANDS.map((entry) => entry.syntax).join("|")}]`;
+
+/** Full `/write help` text: usage plus one line of meaning per subcommand. */
+function renderHelp(command) {
+	const lines = [usageLine(command), "", "子命令："];
+	// CJK 宽字符在等宽终端占两列：按显示宽度对齐，而非字符数。
+	const displayWidth = (text) => [...text].reduce((width, char) => width + (char.charCodeAt(0) > 0x2e7f ? 2 : 1), 0);
+	const padDisplay = (text, width) => text + " ".repeat(Math.max(0, width - displayWidth(text)));
+	const width = Math.max(...SUBCOMMANDS.map((entry) => displayWidth(entry.syntax)));
+	for (const entry of SUBCOMMANDS) lines.push(`  ${padDisplay(entry.syntax, width)}  ${entry.summary}`);
+	lines.push("", `工具（模型自主调用，无需人工触发）：writer_read_intent / writer_outline / writer_check_alignment。`, `工作流：plan →（审阅/revise）→ brief → 写作 → audit → readtest/figtest/doctest → sync；详见插件 README 的「功能」表。`);
+	return lines.join("\n");
+}
 
 /** Parse the command grammar owned by /write (exported for testing). */
 export function parseWriteCommand(rawInput) {
@@ -1270,6 +1449,11 @@ export function parseWriteCommand(rawInput) {
 	const verb = (space === null ? input : input.slice(0, space.index)).toLowerCase();
 	const rest = space === null ? "" : input.slice(space.index).trim();
 	if (verb === "status") return { kind: "status" };
+	if (verb === "help") {
+		// `/write help [子命令]`：首个词是子命令名，尾随参数忽略（与 status 一致）。
+		const topic = rest.split(/\s+/)[0].toLowerCase();
+		return { kind: "help", topic };
+	}
 	if (verb === "plan") {
 		if (rest === "") return { kind: "usage", verb };
 		// `/write plan <项目> [一句话描述]`：首个词是项目名，其余是描述
@@ -1278,7 +1462,15 @@ export function parseWriteCommand(rawInput) {
 			? { kind: "plan", project: rest, description: "" }
 			: { kind: "plan", project: rest.slice(0, space.index), description: rest.slice(space.index).trim() };
 	}
-	if (verb === "init" || verb === "brief" || verb === "audit" || verb === "sync" || verb === "readtest" || verb === "doctest" || verb === "figures" || verb === "figtest") {
+	if (verb === "revise") {
+		if (rest === "") return { kind: "usage", verb };
+		// `/write revise <项目> [修改指令]`：首词项目名，其余是指令
+		const space = /\s+/.exec(rest);
+		return space === null
+			? { kind: "revise", project: rest, instruction: "" }
+			: { kind: "revise", project: rest.slice(0, space.index), instruction: rest.slice(space.index).trim() };
+	}
+	if (verb === "init" || verb === "brief" || verb === "audit" || verb === "sync" || verb === "readtest" || verb === "doctest" || verb === "figures" || verb === "figtest" || verb === "overview" || verb === "revise") {
 		if (rest === "") return { kind: "usage", verb };
 		return { kind: verb, project: rest };
 	}
@@ -1299,7 +1491,13 @@ function queueFollowup(agent, text, summary) {
 async function executeWriteCommand(ctx, resolved, invocation) {
 	const command = parseWriteCommand(invocation.rawInput);
 	if (command.kind === "usage") {
-		return { kind: "error", text: `未知子命令${command.verb ? ` "${command.verb}"` : ""}。\n${usageLine(resolved.command)}` };
+		return { kind: "error", text: `未知子命令${command.verb ? ` "${command.verb}"` : ""}。用 /${resolved.command} help 查看全部子命令。\n${usageLine(resolved.command)}` };
+	}
+	if (command.kind === "help") {
+		if (command.topic === "") return { kind: "success", text: renderHelp(resolved.command) };
+		const entry = SUBCOMMANDS.find((candidate) => candidate.verb === command.topic);
+		if (entry === undefined) return { kind: "error", text: `没有 "${command.topic}" 这个子命令。\n${renderHelp(resolved.command)}` };
+		return { kind: "success", text: `${usageLine(resolved.command)}\n\n${entry.syntax} — ${entry.summary}` };
 	}
 	const cwd = ctx.workingDirectory.get(invocation.agent.session);
 	if (command.kind === "status") {
@@ -1331,8 +1529,11 @@ async function executeWriteCommand(ctx, resolved, invocation) {
 	}
 	if (command.kind === "plan") {
 		const existing = await loadProject(ctx, cwd, resolved, project, invocation.signal);
-		if (existing.intentText !== null || existing.manuscriptText !== null) {
-			return { kind: "error", text: `项目 ${project} 已存在。要修订意图请直接编辑 intent.md，或写作后用 /${resolved.command} sync ${project} 做反向回写。` };
+		// 放行「脚手架原始态」：init 刚建占位、用户未动过 → plan 接管起草；
+		// 只有意图/正文已被真实修改过才拒绝（防覆盖用户已维护的意图）。
+		const pristine = existing.intentText === intentScaffold(project) && existing.manuscriptText === manuscriptScaffold(project);
+		if (!pristine && (existing.intentText !== null || existing.manuscriptText !== null)) {
+			return { kind: "error", text: `项目 ${project} 已存在（且不是空脚手架）。要修订意图请直接编辑 intent.md，或写作后用 /${resolved.command} sync ${project} 做反向回写。` };
 		}
 		await ctx.fs.writeText(existing.targets.intent, intentScaffold(project), undefined, invocation.signal);
 		await ctx.fs.writeText(existing.targets.manuscript, manuscriptScaffold(project), undefined, invocation.signal);
@@ -1340,13 +1541,23 @@ async function executeWriteCommand(ctx, resolved, invocation) {
 		queueFollowup(invocation.agent, planMessage(project, description), "intent planning");
 		return {
 			kind: "success",
-			text: `已创建 ${project} 的脚手架，并把意图起草排入下一轮：模型将${description === "" ? "先访谈你补全背景，" : "基于你的描述（必要时追问 ≤5 个问题），"}起草 intent.md 供你确认。你只需审阅与修改，不必从零写。`,
+			text: `已${pristine ? "接管" : "创建"} ${project} 的脚手架，并把意图起草排入下一轮：模型将${description === "" ? "先访谈你补全背景，" : "基于你的描述（必要时追问 ≤5 个问题），"}起草 intent.md 供你确认。你只需审阅与修改，不必从零写。`,
 		};
 	}
 	const { documents, intent, report } = await analyzeProject(ctx, cwd, resolved, project, invocation.signal);
+	if (command.kind === "overview") {
+		if (report === null) return { kind: "error", text: `项目 ${project} 不存在。先 /${resolved.command} init ${project}。` };
+		return { kind: "success", text: renderOverview(project, intent, report) };
+	}
 	if (command.kind === "audit") {
 		if (report === null) return { kind: "error", text: `项目 ${project} 不存在。先 /${resolved.command} init ${project}。` };
 		return { kind: "success", text: renderReport(report) };
+	}
+	if (command.kind === "revise") {
+		if (documents.intentText === null) return { kind: "error", text: `项目 ${project} 缺少 intent.md。先 /${resolved.command} init ${project} 或 /${resolved.command} plan ${project}。` };
+		if (command.instruction === "") return { kind: "error", text: `请给出修改指令：/${resolved.command} revise ${project} <要改什么，用一句话>` };
+		queueFollowup(invocation.agent, reviseMessage(project, command.instruction, documents.intentText), "intent revise");
+		return { kind: "success", text: `已把 ${project} 的意图修改排入下一轮：模型将按「${command.instruction.slice(0, 40)}${command.instruction.length > 40 ? "…" : ""}」编辑 intent.md（保持结构、记 Log、复验 audit）。` };
 	}
 	if (command.kind === "brief") {
 		if (documents.intentText === null) return { kind: "error", text: `项目 ${project} 缺少 intent.md。先 /${resolved.command} init ${project} 并填写意图。` };
@@ -1407,7 +1618,7 @@ function promptSectionText(resolved) {
 		"Machine-verifiable intents: any bullet may end with deterministic assertions in braces — { contains: \"...\" }, { not-contains: \"...\" }, { regex: \"...\" }, { min-words: N }, { max-words: N }, { headings-include: \"...\" }, { code-lang: bash }, { facts-from: \"research.md\" } (every quantitative claim in the prose must trace to research.md — the anti-fabrication check). audit executes them with pass/fail (Vale/doctest-style) without an LLM; failed assertions are problems. Prefer assertions over prose criteria whenever the intent has a mechanical form; reserve the LLM reader test for semantics no checker can decide.",
 		`Writing projects live under ${resolved.projectsDir}/. Before drafting or restructuring, read intent.md with writer_read_intent. After drafting or restructuring, run writer_check_alignment (reverse outline: claims coverage, structure mapping both ways, thin sections, deterministic assertions) and fix mismatches in the manuscript — or, when writing genuinely changed your understanding, update intent.md first and note it in Log; the pair evolves bidirectionally.`,
 		`Optional persistent artifacts the same directory understands: CONVENTION.md (cross-document constraints, global under ${resolved.projectsDir}/ and per-project) and research.md (the evidence base for [C#] claims). /${resolved.command} brief injects both when present.`,
-		`/${resolved.command} (status|init <name>|plan <name> [pitch]|brief <name>|audit <name>|figures <name>|figtest <name>|sync <name>|readtest <name>|doctest <name>) scaffolds projects, drafts intent.md from a one-line pitch (optionually interviewing the user), queues intent→manuscript briefs, audits alignment (figure coverage, broken links, image byte health, alt-text presence), queues figure generation and the visual reader test on [F#] figures, queues manuscript→intent reverse-outline syncs, runs an independent reader test on [A#] acceptance, and executes manuscript code examples through the sandboxed bash tool. The human maintains the intent; the machine drafts, writes, and checks.`,
+		`/${resolved.command} (status|help [topic]|overview <name>|init <name>|plan <name> [pitch]|brief <name>|audit <name>|figures <name>|figtest <name>|sync <name>|readtest <name>|doctest <name>) shows what every subcommand means (one topic at a time when given), renders the human overview of one project (intent.md is the machine-facing storage format; overview is what people read), scaffolds projects, drafts intent.md from a one-line pitch (optionually interviewing the user), queues intent→manuscript briefs, audits alignment (figure coverage, broken links, image byte health, alt-text presence), queues figure generation and the visual reader test on [F#] figures, queues manuscript→intent reverse-outline syncs, runs an independent reader test on [A#] acceptance, and executes manuscript code examples through the sandboxed bash tool. The human maintains the intent; the machine drafts, writes, and checks.`,
 	].join("\n");
 }
 
@@ -1429,7 +1640,7 @@ export function apply(ctx, config) {
 	ctx.commands.register({
 		name: resolved.command,
 		description: "Intent-driven writing: plan/scaffold, brief, audit, figures, visual reader test, sync, reader test, and doctest for intent.md + manuscript.md projects",
-		input: { hint: "[status|init <name>|plan <name> [pitch]|brief <name>|audit <name>|figures <name>|figtest <name>|sync <name>|readtest <name>|doctest <name>]" },
+		input: { hint: "[status|help [topic]|overview <name>|revise <name> [what]|init <name>|plan <name> [pitch]|brief <name>|audit <name>|figures <name>|figtest <name>|sync <name>|readtest <name>|doctest <name>]" },
 		handler: (invocation) => executeWriteCommand(ctx, resolved, invocation),
 	});
 }

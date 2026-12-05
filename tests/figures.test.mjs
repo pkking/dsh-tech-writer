@@ -243,6 +243,32 @@ test("audit 命令链：真实 stat 断链检测与 assets 孤儿检测", async 
 	assert.ok(audit.text.includes("意图外图片") && audit.text.includes("ghost.svg"), audit.text.slice(0, 600));
 });
 
+test("brief 协议：意图含 Figures 时注入图表生成指令（修 dogfooding 缺口 4）", async () => {
+	const seeded = new Map();
+	seedAlignedProject(seeded);
+	const intent = seeded.get("/ws/writing/demo/intent.md");
+	seeded.set("/ws/writing/demo/intent.md", intent.replace("## Log", "## Figures\n- [F1] 双向演进闭环 | assets/loop.svg\n\n## Log"));
+	const { invoke, followups } = mount(apply, {}, seeded);
+	const result = await invoke("brief demo");
+	assert.equal(result.kind, "success");
+	const text = followups[0].content[0].text;
+	assert.ok(text.includes("图表（一图胜千言）"), "figure instruction missing");
+	assert.ok(text.includes("audit 会检查"), "must explain the audit stakes");
+	assert.ok(text.includes("生成一个忠实于其描述的初版图"), "must instruct generating a figure");
+	assert.ok(text.includes("assets/"), "must name the assets directory");
+	assert.ok(text.includes("- F1 双向演进闭环（目标路径：assets/loop.svg）"), "figure list entry missing");
+});
+
+test("brief 协议：无 Figures 时消息不含图表段", async () => {
+	const { invoke, followups } = mount(apply, {}, (() => {
+		const seeded = new Map();
+		seedAlignedProject(seeded);
+		return seeded;
+	})());
+	await invoke("brief demo");
+	assert.ok(!followups[0].content[0].text.includes("图表（一图胜千言）"));
+});
+
 test("parseWriteCommand：figures 解析", () => {
 	assert.deepEqual(parseWriteCommand("figures demo"), { kind: "figures", project: "demo" });
 	assert.deepEqual(parseWriteCommand("figures"), { kind: "usage", verb: "figures" });

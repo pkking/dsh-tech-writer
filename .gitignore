@@ -1,1 +1,3 @@
 node_modules/
+# 活样例：可随意改动的示例项目；固定不变的测试夹具在 tests/fixtures/
+writing/

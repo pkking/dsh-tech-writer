@@ -35,6 +35,10 @@ test("plan：新建项目 + 排队分诊式起草指令", async () => {
 	const text = followups[0].content[0].text;
 	assert.ok(text.includes("起草意图模型 intent.md"));
 	assert.ok(text.includes("写一篇 Karmada 联邦调度架构说明，给评估多集群方案的平台工程师"));
+	// 规模判据（防起草代理把 intent 堆成大纲）
+	assert.ok(text.includes("规模判据"), "must teach size discipline");
+	assert.ok(text.includes("这条不写，正文会怎么错"), "must teach the 'else it drifts' test");
+	assert.ok(text.includes("初版从简"), "must teach incremental growth");
 	// 分诊协议
 	assert.ok(text.includes("第 0 步（分诊，先做）"), "must require triage first");
 	assert.ok(text.includes("赌注"), "must judge stakes");
@@ -45,6 +49,8 @@ test("plan：新建项目 + 排队分诊式起草指令", async () => {
 	assert.ok(text.includes("最多 5 轮"), "round cap");
 	assert.ok(text.includes("禁止「你想要什么风格/长度」这类填表问题"), "must forbid form-filling questions");
 	assert.ok(text.includes("每问附一句为什么问这个"), "questions must carry rationale");
+	assert.ok(text.includes("环境适配"), "must cover environment fallback");
+	assert.ok(text.includes("不要空转重试"), "must forbid busy-retry on unavailable ask_user_question");
 	// 立场红线（防意图外包）
 	assert.ok(text.includes("立场红线"), "anti-outsourcing rule must be stated");
 	assert.ok(text.includes("不得替用户发明立场"), text);
@@ -72,6 +78,27 @@ test("plan：已有项目拒绝（防覆盖已维护的意图）", async () => {
 	assert.equal(result.kind, "error");
 	assert.ok(result.text.includes("已存在"), result.text);
 	assert.ok(result.text.includes("sync"), "must point to sync instead");
+	assert.equal(followups.length, 0);
+});
+
+test("plan：接管脚手架原始态项目（init 后未修改 → plan 放行）", async () => {
+	const seeded = new Map();
+	const { invoke, followups } = mount(apply, {}, seeded);
+	await invoke("init fresh");
+	const result = await invoke("plan fresh 一句话描述");
+	assert.equal(result.kind, "success", result.text);
+	assert.ok(result.text.includes("接管"), result.text);
+	assert.equal(followups.length, 1);
+});
+
+test("plan：脚手架被修改过则拒绝", async () => {
+	const seeded = new Map();
+	seeded.set("/ws/writing/touched/intent.md", "# Intent — touched\n\n## Why\n- 用户已编辑\n");
+	seeded.set("/ws/writing/touched/manuscript.md", "用户写过的正文。\n");
+	const { invoke, followups } = mount(apply, {}, seeded);
+	const result = await invoke("plan touched 重新起草");
+	assert.equal(result.kind, "error");
+	assert.ok(result.text.includes("不是空脚手架"), result.text);
 	assert.equal(followups.length, 0);
 });
 

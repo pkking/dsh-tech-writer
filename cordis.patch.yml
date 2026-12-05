@@ -1,5 +1,7 @@
 # dsh-tech-writer — Intent-Driven Writing bundle.
-# Registers the Host plugin `tech-writer` (tools, /write command, prompt section).
+# Registers the Host plugin `tech-writer` (tools, /write command, prompt section)
+# and its browser module (`./client`): a `/write` command card that opens
+# successful multi-line output by default instead of folding it.
 - insert:
     - id: tech-writer
       name: dsh-tech-writer

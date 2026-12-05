@@ -21,8 +21,71 @@ function harness(config = {}) {
 // /write status
 // ────────────────────────────────────────────────────────────────────────────
 
-test("status: 无项目时给出创建指引", async () => {
+test("revise：排队意图修改，人话指令 + 结构保持协议", async () => {
+	const { invoke, followups } = harness();
+	const result = await invoke("revise demo 把 C1 改成强调联邦仲裁，并加一条验收：读者能画出组件图");
+	assert.equal(result.kind, "success");
+	assert.ok(result.text.includes("保持结构"), result.text);
+	const text = followups[0].content[0].text;
+	assert.ok(text.includes("把 C1 改成强调联邦仲裁"));
+	assert.ok(text.includes("编辑协议"), "protocol header missing");
+	assert.ok(text.includes("编号不重排不删除"), "id preservation rule missing");
+	assert.ok(text.includes("在 ## Log 追加一行"), "log rule missing");
+	assert.ok(text.includes("writer_check_alignment"), "re-verify rule missing");
+	assert.ok(text.includes("不要替用户发明立场"), "stance red line missing");
+	assert.ok(text.includes("# Intent — demo") || text.includes("## Why"), "current intent must be embedded");
+});
+
+test("revise：缺指令报错", async () => {
+	const { invoke } = harness();
+	const result = await invoke("revise demo");
+	assert.equal(result.kind, "error");
+	assert.ok(result.text.includes("修改指令"), result.text);
+});
+
+test("revise：缺 intent.md 报错", async () => {
+	const seeded = new Map();
+	seedAlignedProject(seeded);
+	seeded.delete("/ws/writing/demo/intent.md");
+	const { invoke } = mount(apply, {}, seeded);
+	const result = await invoke("revise demo 改点什么");
+	assert.equal(result.kind, "error");
+});
+
+test("overview：确定性人读视图（断言翻译、无编号噪音）", async () => {
+	const seeded = new Map();
+	seedAlignedProject(seeded);
+	seeded.set("/ws/writing/demo/intent.md", seeded.get("/ws/writing/demo/intent.md").replace("## Log", `## Figures\n- [F1] 闭环图 | assets/loop.svg\n\n## Log`).replace("- [A1] 读者能复述组件分工", "- [A1] 读者能复述组件分工 { contains: \"调度器\" }\n- [A2] 读者能解释取舍"));
+	const { invoke } = mount(apply, {}, seeded);
+	const result = await invoke("overview demo");
+	assert.equal(result.kind, "success");
+	const text = result.text;
+	// 人类叙述标签，而非存储格式
+	assert.ok(text.includes("意图一页纸"));
+	assert.ok(text.includes("为什么写："));
+	assert.ok(text.includes("写给谁："));
+	assert.ok(text.includes("要让读者接受的主张："));
+	assert.ok(text.includes("章节安排："));
+	assert.ok(text.includes("关键取舍："));
+	assert.ok(text.includes("怎样算写对："));
+	// 断言翻译成人话
+	assert.ok(text.includes("机器验：全文须包含 「调度器」"), text.slice(0, 600));
+	assert.ok(text.includes("（交给无上下文读者验证）"));
+	assert.ok(text.includes("配图："));
+	// 无编号与断言花括号噪音
+	assert.ok(!/\[C1\]|\[S1\]|\[A1\]|\[D1\]/.test(text), "id brackets must not leak into the human view");
+	assert.ok(!/\{ contains/.test(text), "assertion braces must not leak into the human view");
+	// 存储格式声明
+	assert.ok(text.includes("存储格式"));
+});
+
+test("overview：项目不存在报错", async () => {
 	const { invoke } = mount(apply);
+	const result = await invoke("overview nope");
+	assert.equal(result.kind, "error");
+});
+
+test("status: 无项目时给出创建指引", async () => {	const { invoke } = mount(apply);
 	const result = await invoke("");
 	assert.equal(result.kind, "success");
 	assert.ok(result.text.includes("还没有写作项目"));
@@ -240,6 +303,56 @@ test("未知子命令报错并附用法", async () => {
 	assert.equal(result.kind, "error");
 	assert.ok(result.text.includes("frobnicate"));
 	assert.ok(result.text.includes("用法"));
+	assert.ok(result.text.includes("help"), "unknown verb should point at help");
+});
+
+// ────────────────────────────────────────────────────────────────────────────
+// /write help
+// ────────────────────────────────────────────────────────────────────────────
+
+test("help：裸调用列出全部子命令含义", async () => {
+	const { invoke } = mount(apply);
+	const result = await invoke("help");
+	assert.equal(result.kind, "success");
+	const text = result.text;
+	assert.ok(text.includes("用法：/write ["), text);
+	// 每个子命令都有语法与一行含义
+	for (const { syntax, summary } of [
+		{ syntax: "status", summary: "列出写作项目及各项目对齐概况" },
+		{ syntax: "help [子命令]", summary: "查看全部子命令的含义" },
+		{ syntax: "init <项目>", summary: "脚手架" },
+		{ syntax: "plan <项目> [一句话]", summary: "起草意图" },
+		{ syntax: "overview <项目>", summary: "人读视图" },
+		{ syntax: "revise <项目> <指令>", summary: "人话改意图" },
+		{ syntax: "brief <项目>", summary: "注入下一轮" },
+		{ syntax: "audit <项目>", summary: "反向提纲对齐检查" },
+		{ syntax: "sync <项目>", summary: "回写" },
+		{ syntax: "figures <项目>", summary: "图表补全" },
+		{ syntax: "figtest <项目>", summary: "视觉读者测试" },
+		{ syntax: "readtest <项目>", summary: "独立读者测试" },
+		{ syntax: "doctest <项目>", summary: "沙箱内执行" },
+	]) {
+		assert.ok(text.includes(syntax), `help must list "${syntax}"`);
+		assert.ok(text.includes(summary), `help must explain "${syntax}" with "${summary}"`);
+	}
+	// 工作流提示存在
+	assert.ok(text.includes("工作流"), text);
+});
+
+test("help <子命令>：单个子命令详情", async () => {
+	const { invoke } = mount(apply);
+	const result = await invoke("help audit");
+	assert.equal(result.kind, "success");
+	assert.ok(result.text.includes("audit <项目> — "), result.text);
+	assert.ok(result.text.includes("反向提纲对齐检查"), result.text);
+});
+
+test("help <未知主题>：报错并回退到全量帮助", async () => {
+	const { invoke } = mount(apply);
+	const result = await invoke("help frobnicate");
+	assert.equal(result.kind, "error");
+	assert.ok(result.text.includes('没有 "frobnicate" 这个子命令'), result.text);
+	assert.ok(result.text.includes("子命令："), "must fall back to the full help");
 });
 
 test("status 忽略尾随参数（锁定行为）", async () => {

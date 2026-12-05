@@ -1,10 +1,24 @@
 {
   "name": "dsh-tech-writer",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "private": true,
   "type": "module",
   "description": "Intent-driven writing for DeepSeek Harness: an intent.md model beside manuscript.md, with reverse-outline validation.",
   "license": "MIT",
+  "keywords": [
+    "dsh-plugin",
+    "deepseek-harness",
+    "intent-driven-writing",
+    "documentation"
+  ],
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/pkking/dsh-tech-writer.git"
+  },
+  "bugs": {
+    "url": "https://github.com/pkking/dsh-tech-writer/issues"
+  },
+  "homepage": "https://github.com/pkking/dsh-tech-writer#readme",
   "scripts": {
     "test": "node --test \"tests/*.test.mjs\"",
     "test:unit": "node --test tests/pure.test.mjs tests/command.test.mjs tests/config.test.mjs",
@@ -13,31 +27,39 @@
   },
   "exports": {
     ".": "./index.js",
+    "./client": "./client.js",
     "./locale/*.json": "./locale/*.json",
     "./icon": "./icon.svg",
     "./package.json": "./package.json"
   },
   "files": [
     "index.js",
+    "client.js",
     "cordis.patch.yml",
     "locale/*.json",
     "icon.svg",
     "README.md",
     "tests/*.mjs",
+    "tests/helpers.mjs",
+    "tests/fixtures/**",
     "selftest.mjs",
-    "mocktest.mjs"
+    "mocktest.mjs",
+    "scripts/write.mjs"
   ],
   "dsh": {
     "bundle": {
       "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": [
+        "@deepseek-ai/dsh-client-ui-chat",
+        "@deepseek-ai/dsh-client-ui-primitives"
+      ]
     }
   },
-  "devDependencies": {
-    "@deepseek-ai/cordis": "link:/home/lcr/.local/share/mise/installs/npm-deepseek-ai-dsh/0.2.2-rc.5/node_modules/@deepseek-ai/cordis",
-    "@deepseek-ai/dsh-commands": "link:/home/lcr/.local/share/mise/installs/npm-deepseek-ai-dsh/0.2.2-rc.5/node_modules/@deepseek-ai/dsh-commands",
-    "@deepseek-ai/dsh-fs-local": "link:/home/lcr/.local/share/mise/installs/npm-deepseek-ai-dsh/0.2.2-rc.5/node_modules/@deepseek-ai/dsh-fs-local",
-    "@deepseek-ai/dsh-system-prompt": "link:/home/lcr/.local/share/mise/installs/npm-deepseek-ai-dsh/0.2.2-rc.5/node_modules/@deepseek-ai/dsh-system-prompt",
-    "@deepseek-ai/dsh-tools": "link:/home/lcr/.local/share/mise/installs/npm-deepseek-ai-dsh/0.2.2-rc.5/node_modules/@deepseek-ai/dsh-tools",
-    "@deepseek-ai/dsh-tool-executor-native": "link:/home/lcr/.local/share/mise/installs/npm-deepseek-ai-dsh/0.2.2-rc.5/node_modules/@deepseek-ai/dsh-tool-executor-native"
+  "publishConfig": {
+    "access": "public"
   }
 }
