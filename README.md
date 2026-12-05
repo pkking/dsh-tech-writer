@@ -502,6 +502,16 @@ sh scripts/docker-install-test.sh
 
 这个脚本需要本机装有 Docker，并且能访问 GitHub 和 npm。它不需要模型的密钥，因此不会验证与模型对话相关的部分。
 
+加上 `--local` 会安装本地仓库的当前内容，适合在改动合并之前验证：
+
+```bash
+sh scripts/docker-install-test.sh --local
+```
+
+### 参与改进
+
+所有改动都通过拉取请求合并，不直接推送到 `main`。具体流程见 [CONTRIBUTING.md](CONTRIBUTING.md)。
+
 ### 从源码安装
 
 如果想用本地修改过的版本，先把仓库克隆到本机，再用目录路径安装：
