@@ -7,6 +7,17 @@
 
 核心命题：**正文是意图的有损表达**——正文无法唯一还原作者的目标、推理与取舍，因此意图必须作为独立、持久、可追溯的知识资产单独保存（相当于文档的 ADR / Design Rationale）。
 
+## 快速开始
+
+1. **安装**：在 DeepSeek Harness 会话里对模型说「用 plugin_manager 的 install_bundle 安装 `github:pkking/dsh-tech-writer`」，然后刷新页面。详见[安装](#安装)。
+2. **创建项目**：输入 `/write plan <项目名> <一句话说明要写什么>`。模型会先向你提问或给出假设，然后起草意图，请等你确认意图之后再进行下一步。
+3. **写作**：输入 `/write brief <项目名>`，模型按意图写正文。
+4. **检查**：输入 `/write audit <项目名>` 查看意图与正文是否一致，`/write overview <项目名>` 用人话阅读意图。
+
+每一步都是先输入命令，再等模型完成这一轮回复，然后才输入下一条命令。如果意图还没起草完就执行第 3 步，模型会按一份全是占位符的意图来写。
+
+完整流程和每个命令的说明见[快速上手](#快速上手)。
+
 ## 理论基础
 
 | 理论 / 实践 | 与本插件的关系 |
@@ -55,7 +66,7 @@ writing/
 
 ## 快速上手
 
-以下示例均为真实输出（`/tmp/usage-demo` 复现）。前提：插件已安装，工作目录下会有 `writing/` 目录。
+以下示例均为插件的真实输出，并由 `tests/docs-walkthrough.test.mjs` 逐字校验。前提：插件已安装；每个会话的工作目录下会有 `writing/` 目录。
 
 ### 人机分工：谁动哪个文件（先看这个）
 
@@ -441,10 +452,47 @@ audit 的结构对齐与确定性断言通过后，用**没有作者上下文的
 
 ## 安装
 
-```bash
-dsh plugin install /home/lcr/dsh-tech-writer
-# 或在 DSH 会话内：plugin_manager install_bundle，target 为本目录绝对路径
+需要 DeepSeek Harness，并且能访问 GitHub。
+
+**方式一：在 DSH 会话里安装（推荐）**
+
+对模型说：
+
+> 用 plugin_manager 的 install_bundle 安装 `github:pkking/dsh-tech-writer`
+
+对应的工具调用是：
+
 ```
+plugin_manager
+  action: install_bundle
+  target: github:pkking/dsh-tech-writer
+```
+
+**方式二：从 Plugin Manager 界面安装**
+
+打开 Plugin Manager，选择安装，填入 `github:pkking/dsh-tech-writer`。
+
+安装完成后刷新页面。之后每个会话里都有 `/write` 命令和 `writer_*` 工具。
+
+**验证是否装好**：在新会话里输入 `/write`，能看到项目列表或用法说明即表示可用。
+
+### 从源码安装
+
+如果想用本地修改过的版本，先把仓库克隆到本机，再用目录路径安装：
+
+```
+plugin_manager
+  action: install_bundle
+  target: <仓库目录的绝对路径>
+```
+
+这种安装方式链接的是该目录，之后对目录里文件的修改会直接生效。
+
+### 说明
+
+- 插件安装在当前所用的 profile 里，只对这个 profile 的会话生效。
+- 目前尚未发布到 npm，只能通过 GitHub 或本地目录安装。
+- 开发者如需在本机运行测试，需要先把 DSH 安装目录下的 `@deepseek-ai/cordis` 等包链接到仓库的 `node_modules/@deepseek-ai/`，详见下方「测试」一节。
 
 ## Web 客户端模块（`client.js`）
 
@@ -460,7 +508,7 @@ React 与 `DisclosureRow` 从浏览器模块表取（`dsh.client.inject`），�
 ## 测试
 
 ```bash
-npm test              # 282 例全量：纯函数 + mock 集成 + 配置 + E2E + 文档一致性 + 借鉴机制 + 断言 + 正文质量 + 图表 + 图片质量 + 真实项目夹具
+npm test              # 283 例全量：纯函数 + mock 集成 + 配置 + E2E + 文档一致性 + 借鉴机制 + 断言 + 正文质量 + 图表 + 图片质量 + 真实项目夹具
 npm run test:unit     # 108 例：pure + command + config（mock ctx，毫秒级）
 npm run test:e2e      # 19 例：真实 Cordis 运行时 + 真实 DSH 服务 + 真实磁盘
 npm run test:legacy   # 旧入口：selftest.mjs + mocktest.mjs

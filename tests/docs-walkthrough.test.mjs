@@ -66,6 +66,49 @@ const run = (line) => ctx.commands.execute(agent, line, [], signal);
 /** The intent block embedded in README's step-2 example. */
 const README_INTENT = /```markdown\n(# Intent — Karmada 架构说明[\s\S]*?)```/.exec(README)?.[1];
 
+test("README 快速开始：四条命令在一个全新目录里按顺序都能执行", async () => {
+	// 「快速开始」是别人装好插件后最先照做的四步，这里在一个空目录里走一遍。
+	// README 的写法约定：每条命令都要等模型完成这一轮回复，再执行下一条。
+	assert.ok(README.includes("## 快速开始"), "README 缺少「快速开始」章节");
+	assert.ok(README.includes("github:pkking/dsh-tech-writer"), "快速开始应给出可安装的 GitHub 地址");
+	assert.ok(README.includes("请等你确认意图之后再进行下一步"), "必须提醒等意图起草完成");
+
+	const freshDir = await mkdtemp(path.join(tmpdir(), "docs-quickstart-"));
+	const fresh = new Context();
+	fresh.plugin(LocalFileSystem, { cwd: freshDir, diffBasisMaxBytes: 65536 });
+	fresh.plugin(SystemPrompt, {});
+	fresh.plugin(ToolsService, {});
+	fresh.plugin(CommandRuntime, {});
+	fresh.plugin({ name: executorName, inject: executorInject, apply: executorApply });
+	class FreshWorkingDirectory extends Service {
+		defaultDirectory = freshDir;
+		constructor(context) {
+			super(context, "workingDirectory");
+		}
+		get() {
+			return this.defaultDirectory;
+		}
+	}
+	fresh.plugin(FreshWorkingDirectory);
+	fresh.plugin(plugin, { projectsDir: "writing", command: "write", enableTools: true, enablePrompt: true });
+	// 各服务是异步启动的，等它们就绪后再调用（与 before 钩子里的做法一致）。
+	await new Promise((resolve) => setTimeout(resolve, 50));
+	const freshAgent = { ctx: fresh, followup() {}, session: { append: () => 1 } };
+	const runFresh = (line) => fresh.commands.execute(freshAgent, line, [], new AbortController().signal);
+
+	const plan = await runFresh("/write plan demo 写一篇上手说明");
+	assert.equal(plan.result.kind, "success", plan.result.text);
+	const brief = await runFresh("/write brief demo");
+	assert.equal(brief.result.kind, "success", brief.result.text);
+	const audit = await runFresh("/write audit demo");
+	assert.equal(audit.result.kind, "success", audit.result.text);
+	const overview = await runFresh("/write overview demo");
+	assert.equal(overview.result.kind, "success", overview.result.text);
+	assert.ok(overview.result.text.includes("意图一页纸"));
+	await fresh.dispose?.();
+	await rm(freshDir, { recursive: true, force: true });
+});
+
 test("README 步骤 1：init 输出与文档一致", async () => {
 	assert.ok(README_INTENT, "README intent example block not found");
 	const execution = await run("/write init karmada-guide");
