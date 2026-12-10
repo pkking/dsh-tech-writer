@@ -39,6 +39,9 @@ test("plan：新建项目 + 排队分诊式起草指令", async () => {
 	assert.ok(text.includes("规模判据"), "must teach size discipline");
 	assert.ok(text.includes("这条不写，正文会怎么错"), "must teach the 'else it drifts' test");
 	assert.ok(text.includes("初版从简"), "must teach incremental growth");
+	// 断言必须有约束力（防止写出删去正文仍然通过的空断言）
+	assert.ok(text.includes("断言必须有约束力"), "must require assertions to constrain");
+	assert.ok(text.includes("不能同时出现在文章标题和章节标题里"), "must warn against words that appear in headings");
 	// 分诊协议
 	assert.ok(text.includes("第 0 步（分诊，先做）"), "must require triage first");
 	assert.ok(text.includes("赌注"), "must judge stakes");

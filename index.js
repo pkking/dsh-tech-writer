@@ -293,6 +293,9 @@ function matchFigures(figures, images) {
 /** Valid deterministic assertion keys (Vale/doctest-inspired, pure JS checks). */
 const ASSERTION_KEYS = new Set(["contains", "not-contains", "regex", "min-words", "max-words", "headings-include", "code-lang", "facts-from"]);
 
+/** Positive assertions: they ask for something to be present, so they can be vacuous. */
+const VACUOUS_CANDIDATES = new Set(["contains", "headings-include", "code-lang", "min-words", "regex"]);
+
 /** Sentence length beyond which a sentence is flagged as hard to read. */
 const LONG_SENTENCE_CHARS = 100;
 
@@ -453,6 +456,37 @@ function executeAssertions(intent, manuscript, manuscriptText, extras) {
 		}
 	}
 	return results;
+}
+
+/**
+ * Detect assertions that constrain nothing ("vacuous" checks).
+ *
+ * An assertion is vacuous when it still passes on a manuscript with all the
+ * body removed and only the headings left: whatever it asks for is already
+ * supplied by the title or section headings, so it holds no matter what the
+ * prose says. PDD Kit guards against this by planting a bug and requiring the
+ * check to fail; the writing analogue is deleting the body and requiring the
+ * assertion to fail.
+ *
+ * Only "positive" assertions can be vacuous (they ask for something to be
+ * present). "Negative" ones (not-contains, max-words, facts-from) are meant to
+ * hold on any text and are skipped.
+ */
+function detectVacuousAssertions(intent, manuscript, manuscriptText) {
+	const headingsOnly = manuscript.headings.map((heading) => heading.text).join("\n");
+	const stripped = parseManuscript(headingsOnly);
+	const vacuous = [];
+	for (const section of intent?.sections ?? []) {
+		for (const bullet of section.bullets) {
+			if (bullet.assertions === null) continue;
+			for (const [key, value] of Object.entries(bullet.assertions)) {
+				if (!VACUOUS_CANDIDATES.has(key)) continue;
+				const outcome = executeAssertion(bullet, key, value, stripped, headingsOnly, undefined);
+				if (outcome.status === "pass") vacuous.push({ id: bullet.id, key, value });
+			}
+		}
+	}
+	return vacuous;
 }
 
 /**
@@ -664,6 +698,13 @@ export function checkAlignment(intent, manuscript, manuscriptText, extras = {}) 
 		if (assertion.status === "fail") problems.push(`确定性断言失败 ${assertion.id} {${assertion.key}}：${assertion.detail}`);
 		else if (assertion.status === "invalid") warnings.push(`断言无法执行 ${assertion.id} {${assertion.key}}：${assertion.detail}`);
 	}
+	// 空断言检查：一条断言在「只剩标题、删去全部正文」的稿子上仍然通过，
+	// 说明它约束的不是正文，写什么都能过。提示而不是报错——文章本身没有错，
+	// 但这条断言没有起到检查作用，会让人误以为该项要求已被验证。
+	const vacuousAssertions = detectVacuousAssertions(intent, manuscript, manuscriptText);
+	for (const assertion of vacuousAssertions) {
+		warnings.push(`断言 ${assertion.id} {${assertion.key}} 没有起到约束作用：只保留标题、删去全部正文时它仍然通过（${JSON.stringify(assertion.value)}）。请改成只有正文论证里才会出现的内容。`);
+	}
 	// Near-miss assertion keys on id'd bullets: keep ordinary braces safe from
 	// misparsing while never letting a typo'd assertion fail silently.
 	for (const section of intent?.sections ?? []) {
@@ -680,6 +721,7 @@ export function checkAlignment(intent, manuscript, manuscriptText, extras = {}) 
 		structure,
 		acceptance,
 		assertions,
+		vacuousAssertions,
 		figures: imageResults,
 		images: manuscript.images,
 		decisions: bulletsOf(intent, "decisions").map((decision) => ({ id: decision.id, text: decision.text })),
@@ -757,8 +799,16 @@ export function renderOverview(project, intent, report) {
 	const acceptance = bulletsOf(intent, "acceptance");
 	if (acceptance.length > 0) {
 		lines.push("", "怎样算写对：");
+		// 没有起到约束作用的断言，在人读视图里明确标出来，
+		// 否则读的人会以为这一项已经被检查过了。
+		const vacuousKeys = new Set((report?.vacuousAssertions ?? []).filter((assertion) => assertion.id !== null).map((assertion) => `${assertion.id}:${assertion.key}`));
 		for (const criterion of acceptance) {
-			const details = criterion.assertions === null ? [] : Object.entries(criterion.assertions).map(([key, value]) => describeAssertion(key, value));
+			const details = criterion.assertions === null
+				? []
+				: Object.entries(criterion.assertions).map(([key, value]) => {
+					const phrase = describeAssertion(key, value);
+					return vacuousKeys.has(`${criterion.id}:${key}`) ? `${phrase}〔目前没有起到约束作用〕` : phrase;
+				});
 			lines.push(`  · ${criterion.text}${details.length > 0 ? `（${details.join("；")}）` : "（交给无上下文读者验证）"}`);
 		}
 	}
@@ -1060,6 +1110,7 @@ function planMessage(project, description) {
 		"   规模判据：intent 的内容量 ∝ 正文承载不了的判断量——每条都问「这条不写，正文会怎么错」，答不上来就不写。Claims 以「读者只记住 3–5 句话是哪几句」为限（说服文 ≤6 条）；Decisions 只记有真实备选且选了边的取舍；初版从简（Why/Claims/Acceptance 为核心），宁可让后续 audit 报出缺口再加，不要一次堆满。",
 		"2. **立场红线**：[C#] 主张必须源自用户原话或访谈回答的语义；你可以挑战、追问、指出冲突，但不得替用户发明立场或取舍。这是整个验证体系的前提——意图必须是用户的，否则后续一切验证都在验证稻草人。",
 		"3. 验证器分级：能机器验证的标准写成行尾确定性断言，不要散文。可用：{ contains: \"文本\" }、{ not-contains: \"文本\" }、{ regex: \"…\" }、{ min-words: N }、{ max-words: N }、{ headings-include: \"标题\" }、{ code-lang: bash }。「读者能说出/理解」类语义标准保持纯文本，交给 /write readtest。",
+		"   断言必须有约束力：删去全部正文、只留标题后仍然通过的断言等于没有检查。所以 { contains } 要求的词或句子不能同时出现在文章标题和章节标题里——要选只有正文论证中才会写到的内容（一句结论、一个只在正文出现的说法），而不是文章的主题词。字数下限不要设得低于一个有正文的稿子。",
 		"4. 写入后汇报：分诊结论 + 逐小节一句话 + 〔假设〕清单或访谈纪要 + 哪些 [A#] 机器验、哪些读者验，请用户确认或修改。此后用户的角色是审阅，不是从零写。",
 		"5. 不要写 manuscript.md——那是 /write brief 之后的正文阶段的事。",
 	].join("\n");

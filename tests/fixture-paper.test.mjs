@@ -123,11 +123,15 @@ test("夹具前提：图表资产存在且是有效图片", () => {
 // 对齐：性质断言（期望值从夹具推导，不写死）
 // ────────────────────────────────────────────────────────────────────────────
 
-test("真实项目对齐：无问题，无警告", () => {
+test("真实项目对齐：无问题；唯一的提醒是三条没有起到约束作用的断言", () => {
 	const report = baseline();
 	assert.equal(report.problems.length, 0, JSON.stringify(report.problems));
-	assert.equal(report.warnings.length, 0, JSON.stringify(report.warnings));
 	assert.equal(report.ok, true);
+	// 这份样例由真实模型写成，其中三条 contains 断言要求的词恰好也出现在标题里，
+	// 所以删去全部正文后它们仍然通过。样例保持原样，用来验证空断言检查能找出它们。
+	const vacuousOnly = report.warnings.filter((warning) => !warning.includes("没有起到约束作用"));
+	assert.deepEqual(vacuousOnly, [], "除空断言外不应有其他提醒");
+	assert.equal(report.vacuousAssertions.length, 3, JSON.stringify(report.vacuousAssertions));
 });
 
 test("真实项目对齐：每条声明的主张都被覆盖", () => {
@@ -233,6 +237,141 @@ test("基线可检出结构损坏：删去首条主张的编号后，安全网�
 	assert.equal(report.claims.length, before - 1, "丢失编号的主张不再被验证");
 });
 
+test("空断言检查：真实样例中被找出的三条，要求的词都出现在标题里", () => {
+	// 写作版的「植入错误」检查：删去全部正文、只留标题，仍然通过的断言约束的不是正文。
+	const { intentText, manuscriptText } = loadFixture();
+	const report = checkAlignment(parseIntent(intentText), parseManuscript(manuscriptText), manuscriptText);
+	const headings = parseManuscript(manuscriptText).headings.map((heading) => heading.text).join("\n");
+	for (const assertion of report.vacuousAssertions) {
+		assert.equal(assertion.key, "contains", "本样例中只有 contains 断言可能为空");
+		assert.ok(headings.includes(String(assertion.value)), `${assertion.id} 要求的词应出现在标题里`);
+	}
+	// A8 要求的词只出现在正文里，是有约束力的，不应被报告
+	assert.ok(!report.vacuousAssertions.some((assertion) => assertion.id === "A8"), "A8 有约束力，不应被报告");
+});
+
+test("空断言检查：要求只出现在正文里的词，不会被报告", () => {
+	const intent = `# I
+
+## Why
+- a
+
+## Audience
+- b
+
+## Claims
+- [C1] 调度器负责准入
+
+## Structure
+- [S1] 总览
+
+## Acceptance
+- [A1] 正文必须论证准入 { contains: "令牌只在密码正确时签发" }
+`;
+	const manuscript = `# 系统说明\n\n## 总览\n\n这里写正文。令牌只在密码正确时签发，其他情况一律拒绝。\n`;
+	const report = checkAlignment(parseIntent(intent), parseManuscript(manuscript), manuscript);
+	assert.deepEqual(report.vacuousAssertions, [], JSON.stringify(report.vacuousAssertions));
+});
+
+test("空断言检查：要求的词只在标题里，会被报告", () => {
+	const intent = `# I
+
+## Why
+- a
+
+## Audience
+- b
+
+## Claims
+- [C1] 调度器负责准入
+
+## Structure
+- [S1] 总览
+
+## Acceptance
+- [A1] 必须提到总览 { contains: "总览" }
+`;
+	const manuscript = `# 系统说明\n\n## 总览\n\n调度器负责准入，把请求放进队列再逐个处理，其余内容与标题无关。\n`;
+	const report = checkAlignment(parseIntent(intent), parseManuscript(manuscript), manuscript);
+	assert.equal(report.vacuousAssertions.length, 1, JSON.stringify(report.vacuousAssertions));
+	assert.equal(report.vacuousAssertions[0].id, "A1");
+	// 是提醒而不是问题：文章本身没有错
+	assert.equal(report.ok, true);
+	assert.ok(report.problems.every((problem) => !problem.includes("没有起到约束作用")));
+	assert.ok(report.warnings.some((warning) => warning.includes("没有起到约束作用") && warning.includes("A1")));
+});
+
+test("空断言检查：下限过低的字数要求会被报告", () => {
+	const intent = `# I
+
+## Why
+- a
+
+## Audience
+- b
+
+## Claims
+- [C1] 调度器负责准入
+
+## Structure
+- [S1] 总览
+
+## Acceptance
+- [A1] 篇幅 { min-words: 2 }
+`;
+	const manuscript = `# 系统说明\n\n## 总览\n\n这里写正文。\n`;
+	const report = checkAlignment(parseIntent(intent), parseManuscript(manuscript), manuscript);
+	assert.ok(report.vacuousAssertions.some((assertion) => assertion.key === "min-words"), JSON.stringify(report.vacuousAssertions));
+});
+
+test("空断言检查：不检查本来就该在空文本上成立的断言", () => {
+	// not-contains、max-words、facts-from 对任何文本都成立是正常的，不应被当作空断言。
+	const intent = `# I
+
+## Why
+- a
+
+## Audience
+- b
+
+## Claims
+- [C1] 调度器负责准入
+
+## Structure
+- [S1] 总览
+
+## Acceptance
+- [A1] 不得留空 { not-contains: "TODO" }
+- [A2] 篇幅 { max-words: 5000 }
+`;
+	const manuscript = `# 系统说明\n\n## 总览\n\n这里写正文。\n`;
+	const report = checkAlignment(parseIntent(intent), parseManuscript(manuscript), manuscript);
+	assert.deepEqual(report.vacuousAssertions, [], JSON.stringify(report.vacuousAssertions));
+});
+
+test("空断言检查：正文为空时不报告，避免与「正文为空」重复", () => {
+	// 稿子还没写时，所有断言都会失败，这属于另一个问题，不在这里报告。
+	const intent = `# I
+
+## Why
+- a
+
+## Audience
+- b
+
+## Claims
+- [C1] 调度器负责准入
+
+## Structure
+- [S1] 总览
+
+## Acceptance
+- [A1] 必须提到总览 { contains: "总览" }
+`;
+	const report = checkAlignment(parseIntent(intent), parseManuscript(""), "");
+	assert.ok(report.problems.some((problem) => problem.includes("正文为空")));
+});
+
 test("基线可检出编造：该夹具未声明 facts-from，量化数字不在机器验证范围内", () => {
 	const { intentText, manuscriptText } = loadFixture();
 	const keys = parseIntent(intentText).sections.flatMap((section) => section.bullets).flatMap((bullet) => Object.keys(bullet.assertions ?? {}));
@@ -254,6 +393,13 @@ test("overview：真实项目渲染为人话，不泄漏编号与断言花括号
 		assert.ok(text.includes(label), `缺少「${label}」`);
 	}
 	assert.ok(text.includes("当前对齐：通过 ✓"));
+	// 三条没有起到约束作用的断言，在人读视图里要明确标出，
+	// 否则读的人会以为主概念词等要求已经被检查过了。
+	const marked = text.split("\n").filter((line) => line.includes("〔目前没有起到约束作用〕"));
+	assert.equal(marked.length, 3, `应标出 3 条，实际 ${marked.length} 条`);
+	assert.ok(marked.some((line) => line.includes("意图驱动写作")));
+	// 有约束力的 A8 不应被标注
+	assert.ok(!text.split("\n").some((line) => line.includes("确定性断言") && line.includes("没有起到约束作用")), "A8 有约束力，不应被标注");
 	// 每条断言的原始值都应在视图里有对应的中文说明，且不出现任何存储格式语法。
 	const phrases = {
 		contains: (v) => `全文须包含 ${quote(v)}`,
